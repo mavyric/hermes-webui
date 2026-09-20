@@ -1,60 +1,18 @@
-# Hermes Web UI
+# Hermes Web UI — mavyric fork
 
-[Hermes Agent](https://hermes-agent.nousresearch.com/) is a sophisticated autonomous agent that lives on your server, accessed via a terminal or messaging apps, that remembers what it learns and gets more capable the longer it runs.
+This fork (`mavyric/hermes-webui`) tracks
+[nesquena/hermes-webui](https://github.com/nesquena/hermes-webui) and is
+re-synced to it daily by the `sync-with-upstream` GitHub Actions workflow.
 
-Hermes WebUI is a lightweight, dark-themed web app interface in your browser for [Hermes Agent](https://hermes-agent.nousresearch.com/).
-Full parity with the CLI experience - everything you can do from a terminal, you can do from this UI. No build step, no framework, no bundler. Just Python and vanilla JS.
+The complete product documentation — features, setup, configuration, Docker,
+Nix, troubleshooting — lives in the
+[upstream README](https://github.com/nesquena/hermes-webui#readme).
 
-Layout: three-panel. Left sidebar for sessions and navigation, center for chat,
-right for workspace file browsing. Model, profile, and workspace controls live in
-the **composer footer** — always visible while composing. A circular context ring
-shows token usage at a glance. All settings and session tools are in the
-**Hermes Control Center** (launcher at the sidebar bottom).
-
-Setup Hermes so you can access it natively on every device:
-
-<img width="1467" height="881" alt="image" src="https://github.com/user-attachments/assets/9a72cdf3-a5b4-45ed-a836-a715ce46287e" />
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img width="2940" height="1848" alt="Light mode with full profile support" src="https://github.com/user-attachments/assets/4ef3a59c-7a66-4705-b4e7-cb9148fe4c47" />
-      <br /><sub>Light mode with full profile support</sub>
-    </td>
-    <td width="50%" align="center">
-      <img alt="Customize your settings, configure a password" src="https://github.com/user-attachments/assets/941f3156-21e3-41fd-bcc8-f975d5000cb8" />
-      <br /><sub>Customize your settings, configure a password</sub>
-    </td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img alt="Workspace file browser with inline preview" src="docs/images/ui-workspace.png" />
-      <br /><sub>Workspace file browser with inline preview</sub>
-    </td>
-    <td width="50%" align="center">
-      <img alt="Session projects, tags, and tool call cards" src="docs/images/ui-sessions.png" />
-      <br /><sub>Session projects, tags, and tool call cards</sub>
-    </td>
-  </tr>
-</table>
-
-This gives you nearly **1:1 parity with Hermes CLI from a convenient web UI** which you can access securely through an SSH tunnel from your Hermes setup. Single command to start this up, and a single command to SSH tunnel for access on your computer. Every single part of the web UI uses your existing Hermes agent and existing models, without requiring any additional setup.
+This file records only what this fork adds on top of upstream.
 
 ---
 
-## Fork feature log (mavyric)
-
-This fork (`mavyric/hermes-webui`) tracks upstream
-[nesquena/hermes-webui](https://github.com/nesquena/hermes-webui) —
-[upstream README](https://github.com/nesquena/hermes-webui#readme) remains the
-baseline documentation — and is re-synced to it daily by the
-`sync-with-upstream` GitHub Actions workflow. This section records the
-features this fork adds on top of upstream.
-
-### Large-session memory containment (2026-09, upstream #4765)
+## Large-session memory containment (2026-09, upstream #4765)
 
 Very large sessions (hundreds of thousands of messages) previously pinned the
 entire WebUI process in RAM and thrashed the host. This fork adds:
@@ -67,10 +25,10 @@ entire WebUI process in RAM and thrashed the host. This fork adds:
 - **CoT dedup at rest** — reasoning is persisted once (`reasoning` is
   canonical; identical `reasoning_content` and WebUI-unused `api_content`
   are dropped; provider-facing replay reconstructs `reasoning_content`).
-  Measured on the real ~1.9 GB R9V sidecar: **1.899 GB → 0.737 GB** with all
-  261,158 messages and 260,582 CoT blocks preserved.
+  Tested on a real 261k-message session: sidecar **1.899 GB → 0.737 GB**
+  with all messages and 260k+ CoT blocks preserved.
 
-### Lazy CoT side store (2026-09, #4765 follow-up)
+## Lazy CoT side store (2026-09, #4765 follow-up)
 
 Chain-of-thought text no longer rides in the session sidecar at all:
 
@@ -78,14 +36,15 @@ Chain-of-thought text no longer rides in the session sidecar at all:
   sidecar keeps only visible text plus a `_has_cot` marker.
 - The UI renders a collapsed Thinking card and fetches only the records it
   needs via `GET /api/session/reasoning` on expand — opening a large
-  conversation no longer materializes its CoT in RAM
-  (R9V: full-load peak ~7.4 GiB → ~0.3 GiB; sidecar → ~72 MB).
+  conversation no longer materializes its CoT in RAM.
+  Tested on a real 261k-message session: full-load peak **~7.4 GiB →
+  ~0.3 GiB**; sidecar **→ ~72 MB**.
 - Provider replay rehydrates CoT selectively, only for messages it sends.
 - Duplicating a session carries the CoT store over (`/api/session/duplicate`).
 - `_has_cot` rows are renderable anchors, so windows of thinking-only turns
   open on real (collapsed) Thinking cards instead of the empty state.
 
-### Upstream sync + fork-based updates
+## Upstream sync + fork-based updates
 
 - **Daily `sync-with-upstream` GitHub Actions workflow** — fast-forwards or
   rebases fork-local commits onto `upstream/master`, pushes with
@@ -94,6 +53,7 @@ Chain-of-thought text no longer rides in the session sidecar at all:
 - **Fork-based update flow** — WebUI update checks source releases from this
   fork (which mirrors upstream) and strip embedded credentials from any
   remote URL they expose.
+<<<<<<< HEAD
 
 ---
 
@@ -1018,3 +978,5 @@ Configurable assistant display name, thinking/reasoning block display, and a log
 ```
 git@github.com:nesquena/hermes-webui.git
 ```
+=======
+>>>>>>> 9aba9994e (docs(readme): replace upstream content with fork feature log)
