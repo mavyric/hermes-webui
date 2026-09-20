@@ -1143,6 +1143,14 @@ def _normalize_remote_url(remote_url):
     remote_url = remote_url.strip()
     if remote_url.startswith('git@'):
         remote_url = remote_url.replace(':', '/', 1).replace('git@', 'https://', 1)
+    # Strip embedded credentials (e.g. ``https://x-access-token:***@github.com/...``)
+    # so authenticated remotes (personal forks, GITHUB_TOKEN-mirrored origins)
+    # never leak their token into the update payload, compare URLs, or logs.
+    if '://' in remote_url:
+        scheme, rest = remote_url.split('://', 1)
+        if '@' in rest:
+            rest = rest.rsplit('@', 1)[1]
+        remote_url = f'{scheme}://{rest}'
     remote_url = remote_url.rstrip('/')
     if remote_url.endswith('.git'):
         remote_url = remote_url[:-4]
@@ -1541,7 +1549,18 @@ def _github_release_tags(
     channel = _normalize_channel(channel)
     use_matching_refs = channel == 'experimental' and url is None
     if url is None:
-        url = _GITHUB_EXPERIMENTAL_REFS_URL if use_matching_refs else _GITHUB_RELEASE_TAGS_URL
+        # Track the repo this checkout actually pulls from (origin), not the
+        # hardcoded upstream; personal forks mirror upstream release tags.
+        _origin_url = _normalize_remote_url(
+            _run_git(['remote', 'get-url', 'origin'], REPO_ROOT)[0]
+        )
+        _repo_path = _origin_url[len('https://github.com/'):].strip('/') if _origin_url.startswith('https://github.com/') else ''
+        if _repo_path and use_matching_refs:
+            url = f'https://api.github.com/repos/{_repo_path}/git/matching-refs/tags/exp-v'
+        elif _repo_path:
+            url = f'https://api.github.com/repos/{_repo_path}/tags?per_page=100'
+        else:
+            url = _GITHUB_EXPERIMENTAL_REFS_URL if use_matching_refs else _GITHUB_RELEASE_TAGS_URL
     payload = []
     next_url = url
     seen_urls = set()
@@ -1572,8 +1591,7 @@ def _github_release_tags(
                     parsed.scheme == 'https'
                     and parsed.netloc == 'api.github.com'
                     and parsed.path == (
-                        '/repos/nesquena/hermes-webui/'
-                        'git/matching-refs/tags/exp-v'
+                        f'/repos/{_repo_path}/git/matching-refs/tags/exp-v'
                     )
                 ):
                     next_url = candidate
@@ -1650,7 +1668,14 @@ def _check_webui_published_release_update(channel=DEFAULT_UPDATE_CHANNEL):
 
     current_ref = current.get('sha') or current_version
     latest_ref = latest.get('sha') or latest_version
-    repo_url = 'https://github.com/nesquena/hermes-webui'
+    # Compare URLs point at the repo we actually pull from (origin — a
+    # personal fork that mirrors upstream), not the hardcoded upstream.
+    _origin_url = _normalize_remote_url(
+        _run_git(['remote', 'get-url', 'origin'], REPO_ROOT)[0]
+    )
+    if not _origin_url.startswith('https://github.com/'):
+        _origin_url = 'https://github.com/nesquena/hermes-webui'
+    repo_url = _origin_url
     return {
         'name': 'webui',
         'behind': behind,
