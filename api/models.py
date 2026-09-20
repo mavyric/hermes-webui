@@ -1962,6 +1962,21 @@ class Session:
         # value into the system prompt would mutate msg[0] and invalidate LLM
         # prefix caches (APC/Radix Tree) for the whole transcript. Freeze the
         # original workspace here and keep the active workspace out of the
+        # #4765 follow-up (CoT side-store): keep <sid>.cot in lockstep with the
+        # messages just written. Fast paths: no-op when counts match and no
+        # inline reasoning (the lazy-stripped steady state), tail-append for a
+        # normal conversation grow (the new messages' inline CoT is copied to
+        # the store). A shrink/rebuild (compaction) falls back to a full
+        # rebuild there. Best-effort: the sidecar is the source of truth for
+        # display, the store only backs the lazy CoT fetch + model replay.
+        # (The sidebar index write is now handled inside the skip_index branch
+        # above, so it is not repeated here.)
+        try:
+            from api import cot_store
+            if self.session_id and isinstance(self.messages, list) and self.messages:
+                cot_store.sync(SESSION_DIR, self.session_id, self.messages)
+        except Exception:
+            logger.debug("CoT side-store sync failed for %s", self.session_id, exc_info=True)
         # system prompt (mid-session switches ride on the [Workspace::v1: ...]
         # tag appended to the active user turn instead). Legacy sessions
         # without a persisted created_workspace fall back to the workspace
@@ -2682,18 +2697,54 @@ class Session:
         _names_other_session = data.get('session_id') != sid
         data = _apply_session_draft_overlay(data, sid)
         session = cls(**data)
+        # #4765 follow-up (CoT dedup + side-store): slim any triple-stored
+        # reasoning in a pre-existing sidecar, then move the canonical CoT
+        # text OUT of the sidecar into <sid>.cot so the display path never
+        # carries it in RAM. Legacy sidecars (inline reasoning) are migrated
+        # on first full load: extract -> strip -> persist. Idempotent; a
+        # no-op when the store already matches and the sidecar is already slim.
+        _needs_persist = bool(_collapsed_partials or _deduped_reasoning)
+        _msgs = session.messages
+        if isinstance(_msgs, list) and _msgs and any(
+            isinstance(m, dict)
+            and isinstance(m.get("reasoning"), str)
+            and m["reasoning"].strip()
+            for m in _msgs
+        ):
+            from api import cot_store
+            cot_store.write_full(SESSION_DIR, sid, _msgs)
+            _stripped_cot = False
+            for m in _msgs:
+                if isinstance(m, dict):
+                    r = m.get("reasoning")
+                    if isinstance(r, str) and r.strip():
+                        # Rehydrate via /api/session/reasoning on expand;
+                        # the marker drives the collapsed thinking card so
+                        # the row still renders as a thought.
+                        m["_has_cot"] = True
+                        del m["reasoning"]
+                        _stripped_cot = True
+            _needs_persist = _needs_persist or _stripped_cot
+        elif isinstance(_msgs, list) and _msgs:
+            # Keep the store in sync with loaded messages (no-op when
+            # already consistent).
+            try:
+                from api import cot_store
+                cot_store.sync(SESSION_DIR, sid, _msgs)
+            except Exception:
+                logger.debug("CoT side-store migration failed for %s", sid, exc_info=True)
         session._share_fields_misplaced = _share_fields_misplaced
         if _names_other_session:
             # Mark it so save() refuses. Loads still return it as before.
             session._sidecar_names_other_session = sid
-        if (_collapsed_partials or _deduped_reasoning) and _names_other_session:
+        if _needs_persist and _names_other_session:
             # Keep the collapse in memory only (see above), and skip the legacy
             # facts cache: the file still holds the uncollapsed transcript.
             logger.info(
                 "Not persisting collapsed duplicate partials for %s: its body names session %r (#8852)",
                 sid, data.get('session_id'),
             )
-        elif _collapsed_partials or _deduped_reasoning:
+        elif _needs_persist:
             # #9017: a read (another profile's sidebar poll, a cleanup's reload)
             # must not save an older copy over a newer turn. Persist the collapse
             # only under the session lock and only if nobody wrote since this
