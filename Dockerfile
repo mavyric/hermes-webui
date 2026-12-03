@@ -123,6 +123,9 @@ RUN touch /.within_container
 RUN rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/01proxy \
     && apt-get clean
 
+# Ensure uid 1001 resolves by name so ssh/whoami/id work
+RUN grep -q ':1001:' /etc/passwd || echo 'airi:x:1001:1001:Airi:/home/airi:/bin/bash' >> /etc/passwd
+
 USER root
 
 # Pre-install uv system-wide so the container doesn't need internet access at runtime.
