@@ -1962,25 +1962,6 @@ class Session:
         # value into the system prompt would mutate msg[0] and invalidate LLM
         # prefix caches (APC/Radix Tree) for the whole transcript. Freeze the
         # original workspace here and keep the active workspace out of the
-        # #4765 follow-up (CoT side-store): keep <sid>.cot in lockstep with the
-        # messages just written. Fast paths: no-op when counts match and no
-        # inline reasoning (the lazy-stripped steady state), tail-append for a
-        # normal conversation grow (the new messages' inline CoT is copied to
-        # the store). A shrink/rebuild (compaction) falls back to a full
-        # rebuild there. Best-effort: the sidecar is the source of truth for
-        # display, the store only backs the lazy CoT fetch + model replay.
-        # (The sidebar index write is now handled inside the skip_index branch
-        # above, so it is not repeated here.)
-        try:
-            from api import cot_store
-            if self.session_id and isinstance(self.messages, list) and self.messages:
-                cot_store.sync(SESSION_DIR, self.session_id, self.messages)
-        except Exception:
-            logger.debug("CoT side-store sync failed for %s", self.session_id, exc_info=True)
-        # system prompt (mid-session switches ride on the [Workspace::v1: ...]
-        # tag appended to the active user turn instead). Legacy sessions
-        # without a persisted created_workspace fall back to the workspace
-        # recorded on disk, which is the best available approximation.
         self.created_workspace = (
             str(_resolve_path(created_workspace, profile=profile))
             if created_workspace
@@ -2439,6 +2420,9 @@ class Session:
                 existing_exact_replay_rows_removed = 0
                 existing_bytes = None
                 existing_msg_count = _existing_sidecar_message_count(self.path)
+                if existing_msg_count < 0:
+                    # Unknown legacy count: fall through to the full read below.
+                    existing_msg_count = None
                 if existing_msg_count is None:
                     try:
                         # A sidecar cut inside a multi-byte character is
@@ -2624,6 +2608,19 @@ class Session:
             except Exception:
                 pass
             raise
+        # #4765 follow-up (CoT side-store): keep <sid>.cot in lockstep with the
+        # messages just written. Fast paths: no-op when counts match and no
+        # inline reasoning (the lazy-stripped steady state), tail-append for a
+        # normal conversation grow (the new messages' inline CoT is copied to
+        # the store). A shrink/rebuild (compaction) falls back to a full
+        # rebuild there. Best-effort: the sidecar is the source of truth for
+        # display, the store only backs the lazy CoT fetch + model replay.
+        try:
+            from api import cot_store
+            if self.session_id and isinstance(self.messages, list) and self.messages:
+                cot_store.sync(SESSION_DIR, self.session_id, self.messages)
+        except Exception:
+            logger.debug("CoT side-store sync failed for %s", self.session_id, exc_info=True)
         # The value this save actually wrote, not one set on the live object
         # after the payload was built.
         self._reasoning_effort_saved = written_reasoning_effort
